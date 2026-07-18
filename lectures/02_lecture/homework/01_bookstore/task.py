@@ -71,7 +71,7 @@ class Book(BaseModel):
     id: int
     title: str = Field(min_length=1, max_length=100)
     author: str = Field(min_length=1, max_length=100)
-    year: int = Field(ge=1900, le=2025)
+    year: int = Field(ge=0, le=2025)
     isbn: str
     price: float = Field(gt=0)
     category_id: Optional[int] = None
@@ -82,10 +82,20 @@ class BookCreate(BaseModel):
 
     title: str = Field(min_length=1, max_length=100)
     author: str = Field(min_length=1, max_length=100)
-    year: int = Field(ge=1900, le=2025)
+    year: int = Field(ge=0, le=2025)
     isbn: str
     price: float = Field(gt=0)
     category_id: Optional[int] = None
+
+    model_config = {"extra": "forbid"}
+
+    @field_validator("isbn")
+    @classmethod
+    def validate_isbn(cls, isbn: str) -> str:
+        digits = isbn.replace("-", "")
+        if len(digits) not in (10, 13) or not digits.isdigit():
+            raise ValueError("Invalid ISBN")
+        return isbn
 
 
 # ═══════════════════════════════════════════════════════════
@@ -96,13 +106,15 @@ class BookCreate(BaseModel):
 class BookNotFoundException(HTTPException):
     """404 — книга не найдена."""
 
-    # TODO: реализуйте
+    def __init__(self) -> None:
+        super().__init__(status_code=404, detail="Book not found")
 
 
 class DuplicateIsbnException(HTTPException):
     """409 — ISBN уже существует."""
 
-    # TODO: реализуйте
+    def __init__(self) -> None:
+        super().__init__(status_code=409, detail="ISBN already exists")
 
 
 # ═══════════════════════════════════════════════════════════
@@ -116,6 +128,22 @@ BOOKS: list[dict] = []
 CATEGORIES: list[dict] = []
 
 
+@app.exception_handler(BookNotFoundException)
+def book_not_found_handler(request, exception):
+    return JSONResponse(
+        status_code=404,
+        content={"detail": exception.detail, "code": "NOT_FOUND"},
+    )
+
+
+@app.exception_handler(DuplicateIsbnException)
+def duplicate_isbn_handler(request, exception):
+    return JSONResponse(
+        status_code=409,
+        content={"detail": exception.detail, "code": "DUPLICATE_ISBN"},
+    )
+
+
 # ═══════════════════════════════════════════════════════════
 # КАТЕГОРИИ
 # ═══════════════════════════════════════════════════════════
@@ -124,15 +152,16 @@ CATEGORIES: list[dict] = []
 @app.get("/categories")
 def list_categories():
     """GET /categories — список всех категорий."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    return CATEGORIES
 
 
 @app.post("/categories", status_code=201)
 def create_category(category: CategoryCreate):
     """POST /categories — создать категорию."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    category_data = category.model_dump()
+    category_data["id"] = len(CATEGORIES) + 1
+    CATEGORIES.append(category_data)
+    return category_data
 
 
 # ═══════════════════════════════════════════════════════════
@@ -143,22 +172,32 @@ def create_category(category: CategoryCreate):
 @app.get("/books")
 def list_books(category_id: Optional[int] = None, year: Optional[int] = None):
     """GET /books — список книг. Опциональная фильтрация по category_id и year."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    result = BOOKS
+    if category_id is not None:
+        result = [book for book in result if book["category_id"] == category_id]
+    if year is not None:
+        result = [book for book in result if book["year"] == year]
+    return result
 
 
 @app.get("/books/search")
 def search_books(query: str):
     """GET /books/search?query=... — поиск по title и author (case-insensitive)."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    query = query.lower()
+    result = []
+    for book in BOOKS:
+        if query in book["title"].lower() or query in book["author"].lower():
+            result.append(book)
+    return result
 
 
 @app.get("/books/{book_id}")
 def get_book(book_id: int):
     """GET /books/{id} — одна книга."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    for book in BOOKS:
+        if book["id"] == book_id:
+            return book
+    raise BookNotFoundException
 
 
 @app.post("/books", status_code=201)
@@ -167,19 +206,50 @@ def create_book(book: BookCreate):
 
     Проверять уникальность ISBN. Если дубликат — DuplicateIsbnException.
     """
-    # TODO: реализуйте
-    raise NotImplementedError
+    for existing_book in BOOKS:
+        if existing_book["isbn"] == book.isbn:
+            raise DuplicateIsbnException
+
+    if book.category_id is not None:
+        if not any(category["id"] == book.category_id for category in CATEGORIES):
+            raise HTTPException(status_code=404, detail="Category not found")
+
+    book_data = book.model_dump()
+    book_data["id"] = max([item["id"] for item in BOOKS], default=0) + 1
+    BOOKS.append(book_data)
+    return book_data
 
 
 @app.put("/books/{book_id}")
 def update_book(book_id: int, book: BookCreate):
     """PUT /books/{id} — полностью обновить книгу."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    book_index = None
+    for index in range(len(BOOKS)):
+        if BOOKS[index]["id"] == book_id:
+            book_index = index
+            break
+    if book_index is None:
+        raise BookNotFoundException
+
+    for existing_book in BOOKS:
+        if existing_book["isbn"] == book.isbn and existing_book["id"] != book_id:
+            raise DuplicateIsbnException
+
+    if book.category_id is not None:
+        if not any(category["id"] == book.category_id for category in CATEGORIES):
+            raise HTTPException(status_code=404, detail="Category not found")
+
+    book_data = book.model_dump()
+    book_data["id"] = book_id
+    BOOKS[book_index] = book_data
+    return book_data
 
 
 @app.delete("/books/{book_id}", status_code=204)
 def delete_book(book_id: int):
     """DELETE /books/{id} — удалить книгу."""
-    # TODO: реализуйте
-    raise NotImplementedError
+    for index in range(len(BOOKS)):
+        if BOOKS[index]["id"] == book_id:
+            BOOKS.pop(index)
+            return None
+    raise BookNotFoundException
