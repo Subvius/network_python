@@ -15,6 +15,7 @@
    lectures/01_lecture/examples/02_threading/02_thread_pool.py
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable
 
 
@@ -40,6 +41,12 @@ def fetch_one_with_delay(url_delay: tuple[str, float]) -> str:
     return f"data:{url}"
 
 
+def fetch_one_with_error(url: str) -> str:
+    if "bad" in url:
+        raise ConnectionError
+    return fetch_one(url)
+
+
 # ═══════════════════════════════════════════════════════════
 # ЗАДАНИЕ 1.1 — Базовый пул потоков
 # ═══════════════════════════════════════════════════════════
@@ -61,8 +68,8 @@ def fetch_all(urls: list[str], max_workers: int = 4) -> list[str]:
         >>> fetch_all(["a", "b", "c"], max_workers=2)
         ['data:a', 'data:b', 'data:c']
     """
-    # TODO: реализуйте
-    raise NotImplementedError
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        return list(executor.map(fetch_one, urls))
 
 
 # ═══════════════════════════════════════════════════════════
@@ -85,8 +92,19 @@ def fetch_all_with_errors(urls: list[str], max_workers: int = 4) -> list[str | N
         - Для "bad" URL вернуть None
         - Для остальных — результат fetch_one()
     """
-    # TODO: реализуйте
-    raise NotImplementedError
+    results = []
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = []
+        for url in urls:
+            futures.append(executor.submit(fetch_one_with_error, url))
+
+        for future in futures:
+            try:
+                results.append(future.result())
+            except ConnectionError:
+                results.append(None)
+
+    return results
 
 
 # ═══════════════════════════════════════════════════════════
@@ -123,5 +141,19 @@ def fetch_all_with_progress(
         )
         # completed[-1] == 3
     """
-    # TODO: реализуйте
-    raise NotImplementedError
+    results = []
+    completed = 0
+    total = len(urls)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = []
+        for url in urls:
+            futures.append(executor.submit(fetch_one, url))
+
+        for future in as_completed(futures):
+            results.append(future.result())
+            completed += 1
+            if progress_callback is not None:
+                progress_callback(completed, total)
+
+    return results
